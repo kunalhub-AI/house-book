@@ -5,6 +5,7 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowRight, ArrowDownRight, Sparkles, CheckCircle2 } from 'lucide-react';
 import { HERO_IMAGE } from '../data/properties';
+import { resolvePublicPath } from '../utils/imageHelpers';
 import { useApp } from '../context/AppContext';
 import { SearchPanel } from './SearchPanel';
 
@@ -63,7 +64,7 @@ export const Hero: React.FC = () => {
         <div className="absolute inset-0 overflow-hidden">
           <img
             ref={bgImgRef}
-            src={HERO_IMAGE}
+            src={resolvePublicPath(HERO_IMAGE)}
             alt="Contemporary sunlit luxury villa with architectural glass facade and reflection pool"
             width={2000}
             height={1200}
@@ -72,8 +73,9 @@ export const Hero: React.FC = () => {
             referrerPolicy="no-referrer"
             onError={(e) => {
               const target = e.currentTarget;
+              const fallback = resolvePublicPath('/images/fallbacks/villa.jpg');
               if (!target.src.endsWith('/images/fallbacks/villa.jpg')) {
-                target.src = '/images/fallbacks/villa.jpg';
+                target.src = fallback;
               }
             }}
             className="h-full w-full object-cover object-center will-change-transform"
@@ -192,15 +194,16 @@ export const Hero: React.FC = () => {
                   ].map((avatar, i) => (
                     <img
                       key={i}
-                      src={avatar}
+                      src={resolvePublicPath(avatar)}
                       alt="ESTATELY homeowner"
                       width={32}
                       height={32}
                       referrerPolicy="no-referrer"
                       onError={(e) => {
                         const target = e.currentTarget;
+                        const fallback = resolvePublicPath('/images/fallbacks/portrait.jpg');
                         if (!target.src.endsWith('/images/fallbacks/portrait.jpg')) {
-                          target.src = '/images/fallbacks/portrait.jpg';
+                          target.src = fallback;
                         }
                       }}
                       className="h-8 w-8 rounded-full border-2 border-white object-cover"

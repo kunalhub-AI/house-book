@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { CTA_IMAGE } from '../data/properties';
+import { resolvePublicPath } from '../utils/imageHelpers';
 import { Reveal } from './Reveal';
 
 export const CtaSection: React.FC = () => {
@@ -10,7 +11,7 @@ export const CtaSection: React.FC = () => {
       {/* Bright Architectural Background with Subtle Light Alabaster Overlay */}
       <div className="absolute inset-0">
         <img
-          src={CTA_IMAGE}
+          src={resolvePublicPath(CTA_IMAGE)}
           alt="Sunlit modern architectural residence"
           width={2000}
           height={1200}
@@ -18,8 +19,9 @@ export const CtaSection: React.FC = () => {
           referrerPolicy="no-referrer"
           onError={(e) => {
             const target = e.currentTarget;
+            const fallback = resolvePublicPath('/images/fallbacks/house.jpg');
             if (!target.src.endsWith('/images/fallbacks/house.jpg')) {
-              target.src = '/images/fallbacks/house.jpg';
+              target.src = fallback;
             }
           }}
           className="h-full w-full object-cover object-center"

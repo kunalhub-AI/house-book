@@ -15,7 +15,17 @@ function estatelyBackendPlugin(): Plugin {
   };
 }
 
+const nodeEnv =
+  (
+    globalThis as {
+      process?: { env?: Record<string, string | undefined> };
+    }
+  ).process?.env ?? {};
+
 export default defineConfig({
+  base:
+    nodeEnv.VITE_BASE_PATH ||
+    (nodeEnv.GITHUB_ACTIONS === 'true' ? '/house-book/' : '/'),
   plugins: [react(), estatelyBackendPlugin()],
   server: {
     port: 5173,

@@ -45,7 +45,7 @@ const AnimatedRoutes: React.FC = () => {
 
 export function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL}>
       <AppProvider>
         <ScrollToTop />
         <div className="flex min-h-screen flex-col bg-alabaster text-obsidian">

@@ -5,6 +5,20 @@ import {
   Property,
   PropertyCategory,
 } from '../types';
+import {
+  createStaticPropertyListing,
+  getStaticCurrentUser,
+  getStaticDatabaseStats,
+  getStaticFeaturedBundle,
+  getStaticLocations,
+  getStaticPropertyById,
+  loginStaticAccount,
+  queryStaticProperties,
+  registerStaticAccount,
+  submitStaticInquiry,
+  subscribeStaticNewsletter,
+  triggerStaticSync,
+} from './staticFallbackDb';
 
 export interface PropertyQueryParams {
   search?: string;
@@ -74,6 +88,22 @@ export interface InquiryPayload {
 
 const AUTH_TOKEN_STORAGE_KEY = 'estately_auth_token_v1';
 
+/**
+ * Tracks whether the Node `/api` backend is unavailable (e.g. static deployment on GitHub Pages).
+ * Once static hosting is detected, requests resolve immediately against `staticFallbackDb`
+ * without generating repeated 404 console errors.
+ */
+let staticModeDetected =
+  typeof window !== 'undefined' &&
+  window.location.hostname.toLowerCase().endsWith('.github.io');
+
+class BackendUnavailableError extends Error {
+  constructor(message = 'Backend API unavailable on static host') {
+    super(message);
+    this.name = 'BackendUnavailableError';
+  }
+}
+
 export function getStoredAuthToken(): string | null {
   try {
     return localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
@@ -103,6 +133,15 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
 }
 
 async function handleJson<T>(res: Response): Promise<T> {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const isJson = contentType.includes('application/json');
+
+  // Static hosts (such as GitHub Pages) return text/html 404/405 for `/api/*` endpoints
+  if (!isJson) {
+    staticModeDetected = true;
+    throw new BackendUnavailableError();
+  }
+
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {
@@ -116,29 +155,59 @@ async function handleJson<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+async function withStaticFallback<T>(
+  apiCall: () => Promise<T>,
+  fallbackCall: () => T | Promise<T>,
+  signal?: AbortSignal
+): Promise<T> {
+  if (staticModeDetected) {
+    return fallbackCall();
+  }
+  try {
+    return await apiCall();
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    if (
+      err instanceof BackendUnavailableError ||
+      err instanceof TypeError ||
+      (err instanceof SyntaxError && err.message.includes('JSON'))
+    ) {
+      staticModeDetected = true;
+      return fallbackCall();
+    }
+    throw err;
+  }
+}
+
 export async function fetchProperties(
   params: PropertyQueryParams = {},
   signal?: AbortSignal
 ): Promise<PaginatedPropertiesResponse> {
-  const qs = new URLSearchParams();
-  if (params.search) qs.set('q', params.search);
-  if (params.location) qs.set('location', params.location);
-  if (params.status && params.status !== 'all') qs.set('status', params.status);
-  if (params.category && params.category !== 'all') qs.set('category', params.category);
-  if (params.minPrice) qs.set('minPrice', params.minPrice);
-  if (params.maxPrice) qs.set('maxPrice', params.maxPrice);
-  if (params.bedrooms) qs.set('bedrooms', params.bedrooms);
-  if (params.bathrooms) qs.set('bathrooms', params.bathrooms);
-  if (params.minArea) qs.set('minArea', params.minArea);
-  if (params.maxArea) qs.set('maxArea', params.maxArea);
-  if (params.sort) qs.set('sort', params.sort);
-  if (params.onlyNew) qs.set('onlyNew', 'true');
-  if (params.page) qs.set('page', String(params.page));
-  if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+  return withStaticFallback(
+    async () => {
+      const qs = new URLSearchParams();
+      if (params.search) qs.set('q', params.search);
+      if (params.location) qs.set('location', params.location);
+      if (params.status && params.status !== 'all') qs.set('status', params.status);
+      if (params.category && params.category !== 'all') qs.set('category', params.category);
+      if (params.minPrice) qs.set('minPrice', params.minPrice);
+      if (params.maxPrice) qs.set('maxPrice', params.maxPrice);
+      if (params.bedrooms) qs.set('bedrooms', params.bedrooms);
+      if (params.bathrooms) qs.set('bathrooms', params.bathrooms);
+      if (params.minArea) qs.set('minArea', params.minArea);
+      if (params.maxArea) qs.set('maxArea', params.maxArea);
+      if (params.sort) qs.set('sort', params.sort);
+      if (params.onlyNew) qs.set('onlyNew', 'true');
+      if (params.page) qs.set('page', String(params.page));
+      if (params.pageSize) qs.set('pageSize', String(params.pageSize));
 
-  const query = qs.toString();
-  const res = await fetch(`/api/properties${query ? `?${query}` : ''}`, { signal });
-  return handleJson<PaginatedPropertiesResponse>(res);
+      const query = qs.toString();
+      const res = await fetch(`/api/properties${query ? `?${query}` : ''}`, { signal });
+      return handleJson<PaginatedPropertiesResponse>(res);
+    },
+    () => queryStaticProperties(params),
+    signal
+  );
 }
 
 export async function fetchFeaturedBundle(signal?: AbortSignal): Promise<{
@@ -146,46 +215,80 @@ export async function fetchFeaturedBundle(signal?: AbortSignal): Promise<{
   propertyOfTheWeek: Property | null;
   stats: DatabaseStats;
 }> {
-  const res = await fetch('/api/properties/featured', { signal });
-  return handleJson(res);
+  return withStaticFallback(
+    async () => {
+      const res = await fetch('/api/properties/featured', { signal });
+      return handleJson(res);
+    },
+    () => getStaticFeaturedBundle(),
+    signal
+  );
 }
 
 export async function fetchPropertyById(
   id: string,
   signal?: AbortSignal
 ): Promise<{ property: Property; similar: Property[] }> {
-  const res = await fetch(`/api/properties/${encodeURIComponent(id)}`, { signal });
-  return handleJson(res);
+  return withStaticFallback(
+    async () => {
+      const res = await fetch(`/api/properties/${encodeURIComponent(id)}`, { signal });
+      return handleJson(res);
+    },
+    () => getStaticPropertyById(id),
+    signal
+  );
 }
 
 export async function fetchDatabaseStats(signal?: AbortSignal): Promise<DatabaseStats> {
-  const res = await fetch('/api/stats', { signal });
-  return handleJson<DatabaseStats>(res);
+  return withStaticFallback(
+    async () => {
+      const res = await fetch('/api/stats', { signal });
+      return handleJson<DatabaseStats>(res);
+    },
+    () => getStaticDatabaseStats(),
+    signal
+  );
 }
 
 export async function fetchDatabaseLocations(signal?: AbortSignal): Promise<string[]> {
-  const res = await fetch('/api/locations', { signal });
-  const data = await handleJson<{ locations: string[] }>(res);
-  return data.locations || [];
+  return withStaticFallback(
+    async () => {
+      const res = await fetch('/api/locations', { signal });
+      const data = await handleJson<{ locations: string[] }>(res);
+      return data.locations || [];
+    },
+    () => getStaticLocations(),
+    signal
+  );
 }
 
 export async function createPropertyListing(
   payload: CreateListingPayload
 ): Promise<{ property: Property; stats: DatabaseStats }> {
-  const res = await fetch('/api/properties', {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  return handleJson(res);
+  return withStaticFallback(
+    async () => {
+      const res = await fetch('/api/properties', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      });
+      return handleJson(res);
+    },
+    () => createStaticPropertyListing(payload)
+  );
 }
 
 export async function triggerProviderSync(): Promise<SyncResponse> {
-  const res = await fetch('/api/sync', {
-    method: 'POST',
-    headers: authHeaders(),
-  });
-  return handleJson<SyncResponse>(res);
+  return withStaticFallback(
+    async () => {
+      const res = await fetch('/api/sync', {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      return handleJson<SyncResponse>(res);
+    },
+    () => triggerStaticSync()
+  );
 }
 
 export async function registerAccount(payload: {
@@ -193,50 +296,87 @@ export async function registerAccount(payload: {
   email: string;
   password: string;
 }): Promise<AuthResponse> {
-  const res = await fetch('/api/auth/register', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  return handleJson<AuthResponse>(res);
+  return withStaticFallback(
+    async () => {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return handleJson<AuthResponse>(res);
+    },
+    () => registerStaticAccount(payload)
+  );
 }
 
 export async function loginAccount(payload: {
   email: string;
   password: string;
 }): Promise<AuthResponse> {
-  const res = await fetch('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  return handleJson<AuthResponse>(res);
+  return withStaticFallback(
+    async () => {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return handleJson<AuthResponse>(res);
+    },
+    () => loginStaticAccount(payload)
+  );
 }
 
 export async function fetchCurrentUser(): Promise<AuthResponse['user']> {
-  const res = await fetch('/api/auth/me', {
-    headers: authHeaders(),
-  });
-  const data = await handleJson<{ user: AuthResponse['user'] }>(res);
-  return data.user;
+  const token = getStoredAuthToken();
+  if (token?.startsWith('static-jwt:')) {
+    return getStaticCurrentUser(token);
+  }
+  return withStaticFallback(
+    async () => {
+      const res = await fetch('/api/auth/me', {
+        headers: authHeaders(),
+      });
+      const data = await handleJson<{ user: AuthResponse['user'] }>(res);
+      return data.user;
+    },
+    () => getStaticCurrentUser(token)
+  );
 }
 
-export async function submitInquiryRequest(payload: InquiryPayload): Promise<{ inquiry: { id: string } }> {
-  const res = await fetch('/api/inquiries', {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  return handleJson(res);
+export async function submitInquiryRequest(
+  payload: InquiryPayload
+): Promise<{ inquiry: { id: string } }> {
+  return withStaticFallback(
+    async () => {
+      const res = await fetch('/api/inquiries', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      });
+      return handleJson(res);
+    },
+    () => submitStaticInquiry(payload)
+  );
 }
 
-export async function subscribeToNewsletterApi(email: string): Promise<{ ok: boolean; email: string }> {
-  const res = await fetch('/api/newsletter', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email }),
-  });
-  return handleJson(res);
+export async function subscribeToNewsletterApi(
+  email: string
+): Promise<{ ok: boolean; email: string }> {
+  return withStaticFallback(
+    async () => {
+      const res = await fetch('/api/newsletter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      return handleJson(res);
+    },
+    () => subscribeStaticNewsletter(email)
+  );
+}
+
+export function isStaticHostingMode(): boolean {
+  return staticModeDetected;
 }
 
 export function subscribeToPropertyStream(handlers: {
@@ -245,44 +385,74 @@ export function subscribeToPropertyStream(handlers: {
   onPropertiesSynced?: (data: SyncResponse) => void;
   onError?: () => void;
 }): () => void {
-  if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
+  if (
+    staticModeDetected ||
+    typeof window === 'undefined' ||
+    typeof EventSource === 'undefined'
+  ) {
     return () => {};
   }
 
-  const es = new EventSource('/api/stream');
+  let es: EventSource | null = null;
+  let cancelled = false;
 
-  es.addEventListener('connected', (event) => {
-    try {
-      const payload = JSON.parse((event as MessageEvent).data);
-      if (payload?.stats) handlers.onConnected?.(payload.stats);
-    } catch {
-      // ignore malformed payload
-    }
-  });
+  // Probe `/api/health` first so static hosts like GitHub Pages never open a failing SSE loop
+  fetch('/api/health')
+    .then((res) => {
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (!res.ok || !ct.includes('application/json')) {
+        staticModeDetected = true;
+        return;
+      }
+      if (cancelled) return;
 
-  es.addEventListener('property_added', (event) => {
-    try {
-      const payload = JSON.parse((event as MessageEvent).data);
-      handlers.onPropertyAdded?.(payload);
-    } catch {
-      // ignore
-    }
-  });
+      es = new EventSource('/api/stream');
 
-  es.addEventListener('properties_synced', (event) => {
-    try {
-      const payload = JSON.parse((event as MessageEvent).data);
-      handlers.onPropertiesSynced?.(payload);
-    } catch {
-      // ignore
-    }
-  });
+      es.addEventListener('connected', (event) => {
+        try {
+          const payload = JSON.parse((event as MessageEvent).data);
+          if (payload?.stats) handlers.onConnected?.(payload.stats);
+        } catch {
+          // ignore malformed payload
+        }
+      });
 
-  es.onerror = () => {
-    handlers.onError?.();
-  };
+      es.addEventListener('property_added', (event) => {
+        try {
+          const payload = JSON.parse((event as MessageEvent).data);
+          handlers.onPropertyAdded?.(payload);
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('properties_synced', (event) => {
+        try {
+          const payload = JSON.parse((event as MessageEvent).data);
+          handlers.onPropertiesSynced?.(payload);
+        } catch {
+          // ignore
+        }
+      });
+
+      es.onerror = () => {
+        if (staticModeDetected && es) {
+          es.close();
+          es = null;
+          return;
+        }
+        handlers.onError?.();
+      };
+    })
+    .catch(() => {
+      staticModeDetected = true;
+    });
 
   return () => {
-    es.close();
+    cancelled = true;
+    if (es) {
+      es.close();
+      es = null;
+    }
   };
 }
